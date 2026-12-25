@@ -4,6 +4,7 @@ import {
   ErrorConditions,
   MetaError,
   Response,
+  RpcTimeoutError,
 } from '../src/index';
 
 function frame(payload: Uint8Array): Uint8Array {
@@ -82,5 +83,21 @@ describe('call_rpc', () => {
     const call = call_rpc(conn, { core: { getLockState: true } });
 
     await expect(call).rejects.toEqual(new MetaError(ErrorConditions.GENERIC));
+  });
+
+  it('rejects after the timeout and frees the next call', async () => {
+    const { conn, send } = create_test_connection();
+
+    const unanswered = call_rpc(
+      conn,
+      { core: { getLockState: true } },
+      { timeoutMs: 20 }
+    );
+    await expect(unanswered).rejects.toBeInstanceOf(RpcTimeoutError);
+
+    const next = call_rpc(conn, { core: { getLockState: true } });
+    send({ requestResponse: { requestId: 1 } });
+
+    await expect(next).resolves.toEqual({ requestId: 1 });
   });
 });

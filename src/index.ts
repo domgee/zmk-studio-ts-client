@@ -83,6 +83,8 @@ export function create_rpc_connection(transport: RpcTransport, opts?: CreateRpcC
 
 const rpcMutex = new Mutex();
 
+const DEFAULT_TIMEOUT_MS = 10000;
+
 export class NoResponseError extends Error {
   constructor() {
     super("No RPC response received");
@@ -100,37 +102,65 @@ export class MetaError extends Error {
   }
 }
 
+/**
+ * The request got no answer in time. Close the connection, since a late answer would be read by the next request.
+ */
+export class RpcTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super("No RPC response within " + timeoutMs + " ms");
+    Object.setPrototypeOf(this, RpcTimeoutError.prototype);
+  }
+}
+
+export interface CallRpcOpts {
+  timeoutMs?: number;
+}
+
 export async function call_rpc(
   conn: RpcConnection,
-  req: Omit<Request, 'requestId'>
+  req: Omit<Request, 'requestId'>,
+  { timeoutMs = DEFAULT_TIMEOUT_MS }: CallRpcOpts = {}
 ): Promise<RequestResponse> {
   return await rpcMutex.runExclusive(async () => {
     let request: Request = { ...req, requestId: conn.current_request++ };
 
     let writer = conn.request_writable.getWriter();
-    await writer.write(request);
-    writer.releaseLock();
-
     let reader = conn.request_response_readable.getReader();
 
-    let { done, value } = await reader.read();
-    reader.releaseLock();
+    let timer!: ReturnType<typeof setTimeout>;
+    let timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new RpcTimeoutError(timeoutMs)), timeoutMs);
+    });
 
-    if (done || !value) {
-      throw 'No response';
+    let exchange = async () => {
+      await writer.write(request);
+      return await reader.read();
+    };
+
+    try {
+      // Cover the write too, since a stalled transport never finishes it
+      let { done, value } = await Promise.race([exchange(), timeout]);
+
+      if (done || !value) {
+        throw 'No response';
+      }
+
+      // Read the meta error first, since an unknown request can be answered with another request ID
+      if (value.meta?.noResponse) {
+        throw new NoResponseError();
+      } else if (value.meta?.simpleError !== undefined) {
+        throw new MetaError(value.meta.simpleError);
+      }
+
+      if (value.requestId != request.requestId) {
+        throw 'Mismatch request IDs';
+      }
+
+      return value;
+    } finally {
+      clearTimeout(timer);
+      writer.releaseLock();
+      reader.releaseLock();
     }
-
-    // Read the meta error first, since an unknown request can be answered with another request ID
-    if (value.meta?.noResponse) {
-      throw new NoResponseError();
-    } else if (value.meta?.simpleError !== undefined) {
-      throw new MetaError(value.meta.simpleError);
-    }
-
-    if (value.requestId != request.requestId) {
-      throw 'Mismatch request IDs';
-    }
-
-    return value;
   });
 }
