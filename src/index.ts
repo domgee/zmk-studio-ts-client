@@ -5,7 +5,7 @@ import { RpcTransport } from './transport';
 
 import { Mutex } from 'async-mutex';
 import { ErrorConditions } from './meta';
-export { Request, RequestResponse, Response, Notification };
+export { Request, RequestResponse, Response, Notification, ErrorConditions };
 
 export interface RpcConnection {
   label: string;
@@ -120,14 +120,15 @@ export async function call_rpc(
       throw 'No response';
     }
 
-    if (value.requestId != request.requestId) {
-      throw 'Mismatch request IDs';
-    }
-
+    // Read the meta error first, since an unknown request can be answered with another request ID
     if (value.meta?.noResponse) {
       throw new NoResponseError();
-    } else if (value.meta?.simpleError) {
+    } else if (value.meta?.simpleError !== undefined) {
       throw new MetaError(value.meta.simpleError);
+    }
+
+    if (value.requestId != request.requestId) {
+      throw 'Mismatch request IDs';
     }
 
     return value;
