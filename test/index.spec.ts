@@ -101,3 +101,16 @@ describe('call_rpc', () => {
     await expect(next).resolves.toEqual({ requestId: 1 });
   });
 });
+
+describe('create_rpc_connection', () => {
+  it('drops a frame that does not decode and keeps the stream alive', async () => {
+    const { conn, send, send_bytes } = create_test_connection();
+    // Announce a length delimited field of 5 bytes and end the frame before them
+    send_bytes(frame(Uint8Array.from([10, 5])));
+    send({ requestResponse: { requestId: 0 } });
+
+    const response = await call_rpc(conn, { core: { getLockState: true } });
+
+    expect(response).toEqual({ requestId: 0 });
+  });
+});

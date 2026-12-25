@@ -42,7 +42,17 @@ export function create_rpc_connection(transport: RpcTransport, opts?: CreateRpcC
     .pipeThrough(
       new TransformStream({
         transform(chunk, controller) {
-          controller.enqueue(Response.decode(chunk));
+          let response: Response;
+
+          try {
+            response = Response.decode(chunk);
+          } catch (e) {
+            // Drop only this frame so the stream stays alive
+            console.warn("Failed to decode a frame", e);
+            return;
+          }
+
+          controller.enqueue(response);
         },
       }),
       { signal: opts?.signal }
