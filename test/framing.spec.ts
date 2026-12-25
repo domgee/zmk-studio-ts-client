@@ -103,4 +103,41 @@ describe('framing', () => {
       reader.releaseLock();
     });
   });
+
+  describe('get_decoder with a cut frame', () => {
+    // Carry an escaped SoF, ESC and EOF, so the cuts include the positions right after an escape byte
+    const cut_frame = [171, 1, 172, 171, 172, 172, 172, 173, 2, 173];
+
+    it.each(Array.from(cut_frame.keys()))(
+      'yields only the next frame after a cut at byte %i',
+      async (cut) => {
+        // Send one extra SoF between the cut frame and the next one, as the firmware does
+        const input = Uint8Array.from([
+          ...cut_frame.slice(0, cut),
+          171,
+          171, 3, 172, 171, 4, 173,
+        ]);
+
+        const readable: ReadableStream = ReadableStream.from([input]);
+
+        const converted = readable.pipeThrough(
+          new TransformStream(get_decoder())
+        );
+
+        let reader = converted.getReader();
+        let frames: Array<Uint8Array> = [];
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done || !value) {
+            break;
+          }
+
+          frames.push(value);
+        }
+
+        expect(frames).toEqual([Uint8Array.from([3, 171, 4])]);
+      }
+    );
+  });
 });

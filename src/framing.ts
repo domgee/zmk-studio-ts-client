@@ -59,7 +59,9 @@ export function get_decoder(): Transformer<Uint8Array, Uint8Array> {
       case DecodeState.AWAITING_DATA:
         switch (b) {
           case FRAMING_SOF:
-            return controller.error('Unexpected SoF mid-frame');
+            // Drop the partial frame, since the sender cut it and this byte starts over
+            data = [];
+            break;
           case FRAMING_ESC:
             state = DecodeState.ESCAPED;
             break;
