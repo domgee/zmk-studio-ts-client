@@ -2,4 +2,5 @@ behaviors.ts
 core.ts
 keymap.ts
 meta.ts
+settings.ts
 studio.ts
