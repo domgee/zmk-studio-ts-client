@@ -126,6 +126,15 @@ export interface CallRpcOpts {
   timeoutMs?: number;
 }
 
+// Keep the original error, since older WebKit throws when a lock is released while a read is pending
+function release_lock(holder: { releaseLock(): void } | undefined) {
+  try {
+    holder?.releaseLock();
+  } catch (e) {
+    console.warn("Failed to release a stream lock", e);
+  }
+}
+
 export async function call_rpc(
   conn: RpcConnection,
   req: Omit<Request, 'requestId'>,
@@ -134,20 +143,23 @@ export async function call_rpc(
   return await rpcMutex.runExclusive(async () => {
     let request: Request = { ...req, requestId: conn.current_request++ };
 
-    let writer = conn.request_writable.getWriter();
-    let reader = conn.request_response_readable.getReader();
-
     let timer!: ReturnType<typeof setTimeout>;
     let timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new RpcTimeoutError(timeoutMs)), timeoutMs);
     });
 
+    let writer: WritableStreamDefaultWriter<Request> | undefined;
+    let reader: ReadableStreamDefaultReader<RequestResponse> | undefined;
+
     let exchange = async () => {
-      await writer.write(request);
-      return await reader.read();
+      await writer!.write(request);
+      return await reader!.read();
     };
 
     try {
+      writer = conn.request_writable.getWriter();
+      reader = conn.request_response_readable.getReader();
+
       // Cover the write too, since a stalled transport never finishes it
       let { done, value } = await Promise.race([exchange(), timeout]);
 
@@ -169,8 +181,8 @@ export async function call_rpc(
       return value;
     } finally {
       clearTimeout(timer);
-      writer.releaseLock();
-      reader.releaseLock();
+      release_lock(writer);
+      release_lock(reader);
     }
   });
 }

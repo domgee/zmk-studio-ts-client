@@ -53,7 +53,8 @@ export function get_decoder(): Transformer<Uint8Array, Uint8Array> {
             state = DecodeState.AWAITING_DATA;
             break;
           default:
-            return controller.error('Expected SoF to start decoding');
+            // Drop stray bytes between frames, such as leftovers from before the connection
+            break;
         }
         break;
       case DecodeState.AWAITING_DATA:

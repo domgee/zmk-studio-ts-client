@@ -15,7 +15,9 @@ function frame(payload: Uint8Array): Uint8Array {
   return Uint8Array.from([171, ...escaped, 173]);
 }
 
-function create_test_connection() {
+function create_test_connection(
+  writable: WritableStream<Uint8Array> = new WritableStream<Uint8Array>()
+) {
   let device!: ReadableStreamDefaultController<Uint8Array>;
   const conn = create_rpc_connection({
     label: 'test',
@@ -25,7 +27,7 @@ function create_test_connection() {
         device = controller;
       },
     }),
-    writable: new WritableStream<Uint8Array>(),
+    writable,
   });
 
   return {
@@ -99,6 +101,35 @@ describe('call_rpc', () => {
     send({ requestResponse: { requestId: 1 } });
 
     await expect(next).resolves.toEqual({ requestId: 1 });
+  });
+
+  it('rejects after the timeout when the write never finishes', async () => {
+    const { conn } = create_test_connection(
+      new WritableStream<Uint8Array>({
+        write: () => new Promise<void>(() => {}),
+      })
+    );
+
+    // Call several times, since the stream buffers absorb the first writes
+    for (let i = 0; i < 10; i++) {
+      const call = call_rpc(
+        conn,
+        { core: { getLockState: true } },
+        { timeoutMs: 20 }
+      );
+
+      await expect(call).rejects.toBeInstanceOf(RpcTimeoutError);
+    }
+  });
+
+  it('leaves the writer unlocked when the reader is already taken', async () => {
+    const { conn } = create_test_connection();
+    conn.request_response_readable.getReader();
+
+    const call = call_rpc(conn, { core: { getLockState: true } });
+
+    await expect(call).rejects.toThrow('ReadableStream is locked');
+    expect(conn.request_writable.locked).toBe(false);
   });
 });
 

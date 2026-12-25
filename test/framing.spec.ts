@@ -140,4 +140,37 @@ describe('framing', () => {
       }
     );
   });
+
+  describe('get_decoder with stray bytes', () => {
+    it('drops the bytes outside frames', async () => {
+      // Put data, ESC and EOF bytes before the first frame, between two frames and after the last one
+      const input = Uint8Array.from([
+        1, 172, 173,
+        171, 2, 173,
+        3, 173, 172,
+        171, 4, 173,
+        172, 5, 173,
+      ]);
+
+      const readable: ReadableStream = ReadableStream.from([input]);
+
+      const converted = readable.pipeThrough(
+        new TransformStream(get_decoder())
+      );
+
+      let reader = converted.getReader();
+      let frames: Array<Uint8Array> = [];
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || !value) {
+          break;
+        }
+
+        frames.push(value);
+      }
+
+      expect(frames).toEqual([Uint8Array.from([2]), Uint8Array.from([4])]);
+    });
+  });
 });
