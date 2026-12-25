@@ -3,6 +3,7 @@ import {
   create_rpc_connection,
   ErrorConditions,
   MetaError,
+  Request,
   Response,
   RpcTimeoutError,
 } from '../src/index';
@@ -37,6 +38,32 @@ function create_test_connection(
       device.enqueue(frame(Response.encode(response).finish())),
   };
 }
+
+// Copied from write-slot.json in app/tests/studio/tools of the zmk fork, whose firmware tool made the bytes
+const WRITE_SLOT = {
+  request: {
+    requestId: 171,
+    settings: {
+      writeSlot: {
+        feature: 'FEATURE_COMBOS',
+        slot: 31,
+        combo: {
+          keyPositions: [0, 1, 59],
+          binding: { behaviorId: 44203, param1: 458756, param2: 173 },
+          layerMask: 172,
+          windowMs: 50,
+          idleMs: 173,
+          releaseOnLastKey: true,
+          enabled: true,
+        },
+      },
+    },
+  },
+  payload:
+    '08ab01aa06261a240802101f1a1e0a0300013b120b08d6b2051084801c18ad0118ac01203228ad0130013801',
+  frame:
+    'ab08acab01aa06261a240802101f1a1e0a0300013b120b08d6b2051084801c18acad0118acac01203228acad0130013801ad',
+};
 
 describe('call_rpc', () => {
   it('throws the meta error before it checks the request ID', async () => {
@@ -130,6 +157,31 @@ describe('call_rpc', () => {
 
     await expect(call).rejects.toThrow('ReadableStream is locked');
     expect(conn.request_writable.locked).toBe(false);
+  });
+
+  it('sends the bytes the firmware expects for a write_slot request', async () => {
+    const sent: number[] = [];
+    const { conn, send } = create_test_connection(
+      new WritableStream<Uint8Array>({
+        write: (bytes) => {
+          sent.push(...bytes);
+
+          // Answer after the end byte, which the encoder writes on its own
+          if (bytes.length === 1 && bytes[0] === 173) {
+            send({ requestResponse: { requestId, settings: { writeSlot: 0 } } });
+          }
+        },
+      })
+    );
+    const { requestId, ...request } = Request.fromJSON(WRITE_SLOT.request);
+    conn.current_request = requestId;
+
+    await call_rpc(conn, request);
+
+    expect(
+      Buffer.from(Request.encode({ requestId, ...request }).finish()).toString('hex')
+    ).toBe(WRITE_SLOT.payload);
+    expect(Buffer.from(sent).toString('hex')).toBe(WRITE_SLOT.frame);
   });
 });
 
